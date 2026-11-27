@@ -49,8 +49,7 @@ public class MainActivity extends Activity {
         TextView brand = text("NOKIA OPTIMIZER", 13, accent, true);
         brand.setLetterSpacing(.16f);
         root.addView(brand);
-        TextView heading = text("Управление
-производительностью", 27, Color.WHITE, true);
+        TextView heading = text("Управление\\nпроизводительностью", 27, Color.WHITE, true);
         LinearLayout.LayoutParams hp = params(-1, -2); hp.topMargin = dp(10);
         root.addView(heading, hp);
         TextView sub = text("Nokia G22 • Android " + Build.VERSION.RELEASE + " • без Root", 13, 0xff9aa7b5, false);
