@@ -2,6 +2,12 @@ package com.blackfox.nokiaoptimizer;
 
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.AppOpsManager;
+import android.app.usage.UsageStats;
+import android.app.usage.UsageStatsManager;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.os.Process;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -22,6 +28,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.Collections;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
@@ -34,6 +43,7 @@ public class MainActivity extends Activity {
     private TextView summary;
     private TextView score;
     private TextView batteryValue, ramValue, storageValue, networkValue;
+    private LinearLayout appUsage;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -45,7 +55,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (root != null) runAnalysis();
+        if (root != null) { runAnalysis(); renderAppUsage(); }
     }
 
     private void buildUi() {
@@ -94,10 +104,16 @@ public class MainActivity extends Activity {
         findings.setOrientation(LinearLayout.VERTICAL);
         root.addView(findings, params(-1, -2));
 
+        addSection("АКТИВНОСТЬ ПРИЛОЖЕНИЙ / 24 ЧАСА");
+        appUsage = new LinearLayout(this);
+        appUsage.setOrientation(LinearLayout.VERTICAL);
+        root.addView(appUsage, params(-1, -2));
+
         TextView refresh = button("↻   Запустить анализ заново");
         LinearLayout.LayoutParams rp = params(-1, dp(52)); rp.topMargin = dp(18);
         root.addView(refresh, rp);
         refresh.setOnClickListener(v -> runAnalysis());
+        renderAppUsage();
 
         addSection("ИНСТРУМЕНТЫ");
         addAction("Экономия батареи", "Включить системный режим энергосбережения", Settings.ACTION_BATTERY_SAVER_SETTINGS);
@@ -109,7 +125,7 @@ public class MainActivity extends Activity {
         TextView disclaimer = text("Важно: Android без Root не разрешает стороннему приложению принудительно очищать память, удалять кэш других приложений или отключать системные процессы. Поэтому Optimizer анализирует доступные показатели и предлагает безопасные действия, а не имитирует «ускорение» телефона.", 12, 0xff7f8b99, false);
         LinearLayout.LayoutParams dp = params(-1, -2); dp.topMargin = dp(18);
         root.addView(disclaimer, dp);
-        TextView footer = text("Nokia Optimizer 1.1 • локальный анализ, данные не отправляются", 10, 0xff657383, false);
+        TextView footer = text("Nokia Optimizer 1.2 • локальный анализ, данные не отправляются", 10, 0xff657383, false);
         footer.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = params(-1, -2); fp.topMargin = dp(18);
         root.addView(footer, fp);
@@ -210,6 +226,81 @@ public class MainActivity extends Activity {
         }
         if (saver) addFinding("Энергосбережение", "Системный режим энергосбережения включён.", accent);
         else addFinding("Энергосбережение", "Системный режим энергосбережения выключен.", muted);
+    }
+
+
+    private boolean hasUsageAccess() {
+        try {
+            AppOpsManager ops = (AppOpsManager)getSystemService(APP_OPS_SERVICE);
+            int mode = ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), getPackageName());
+            return mode == AppOpsManager.MODE_ALLOWED;
+        } catch (Exception e) { return false; }
+    }
+
+    private void renderAppUsage() {
+        if (appUsage == null) return;
+        appUsage.removeAllViews();
+        if (!hasUsageAccess()) {
+            addFindingTo(appUsage, "Нужно разрешение Android",
+                "Чтобы показать, какими приложениями чаще пользовались за последние 24 часа, разреши доступ к статистике использования. Данные обрабатываются только на телефоне.",
+                0xffffb45c);
+            TextView grant = button("Открыть доступ к статистике");
+            LinearLayout.LayoutParams gp = params(-1, dp(50)); gp.bottomMargin = dp(8);
+            appUsage.addView(grant, gp);
+            grant.setOnClickListener(v -> {
+                try { startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)); }
+                catch (Exception e) { Toast.makeText(this, "Не удалось открыть настройки доступа", Toast.LENGTH_SHORT).show(); }
+            });
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        long start = now - 24L * 60L * 60L * 1000L;
+        UsageStatsManager usm = (UsageStatsManager)getSystemService(USAGE_STATS_SERVICE);
+        List<UsageStats> stats = usm == null ? Collections.emptyList() :
+            usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, now);
+        if (stats == null || stats.isEmpty()) {
+            addFindingTo(appUsage, "Пока нет статистики", "Android ещё не предоставил данные об активности приложений. Попробуй проверить позже.", muted);
+            return;
+        }
+
+        PackageManager pm = getPackageManager();
+        Map<String, UsageStats> latest = new HashMap<>();
+        for (UsageStats u : stats) {
+            if (u.getTotalTimeInForeground() <= 0) continue;
+            UsageStats old = latest.get(u.getPackageName());
+            if (old == null || u.getLastTimeUsed() > old.getLastTimeUsed()) latest.put(u.getPackageName(), u);
+        }
+        List<UsageStats> sorted = new ArrayList<>(latest.values());
+        Collections.sort(sorted, (a,b) -> Long.compare(b.getTotalTimeInForeground(), a.getTotalTimeInForeground()));
+
+        int shown = 0;
+        for (UsageStats u : sorted) {
+            if (shown >= 8) break;
+            try {
+                ApplicationInfo ai = pm.getApplicationInfo(u.getPackageName(), 0);
+                String label = pm.getApplicationLabel(ai).toString();
+                long mins = u.getTotalTimeInForeground() / 60000L;
+                String duration = mins >= 60 ? (mins / 60) + " ч " + (mins % 60) + " мин" : mins + " мин";
+                addFindingTo(appUsage, label, "Активность на экране: " + duration + " за последние 24 часа.", accent);
+                shown++;
+            } catch (PackageManager.NameNotFoundException ignored) { }
+        }
+        if (shown == 0) addFindingTo(appUsage, "Нет данных об активности", "За последние 24 часа не найдено приложений с учтённым экранным временем.", muted);
+        addFindingTo(appUsage, "Важно об измерениях",
+            "Это время использования на экране, а не расход батареи или длительность фоновой работы. Android не предоставляет обычным приложениям точные данные о расходе батареи каждым приложением.",
+            muted);
+    }
+
+    private void addFindingTo(LinearLayout parent, String title, String message, int color) {
+        LinearLayout c = card();
+        c.setPadding(dp(15), dp(13), dp(15), dp(13));
+        LinearLayout.LayoutParams cp = params(-1, -2); cp.bottomMargin = dp(8);
+        parent.addView(c, cp);
+        c.addView(text(title, 13, color, true));
+        TextView body = text(message, 12, 0xffd1d8e0, false);
+        LinearLayout.LayoutParams bp = params(-1, -2); bp.topMargin = dp(5);
+        c.addView(body, bp);
     }
 
     private boolean hasNetwork() {
