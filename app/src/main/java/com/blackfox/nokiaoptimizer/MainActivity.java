@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
         TextView refresh = button("↻   Запустить анализ заново");
         LinearLayout.LayoutParams rp = params(-1, dp(52)); rp.topMargin = dp(18);
         root.addView(refresh, rp);
-        refresh.setOnClickListener(v -> runAnalysis());
+        refresh.setOnClickListener(v -> { runAnalysis(); renderAppUsage(); });
         renderAppUsage();
 
         addSection("ИНСТРУМЕНТЫ");
@@ -265,22 +265,24 @@ public class MainActivity extends Activity {
         }
 
         PackageManager pm = getPackageManager();
-        Map<String, UsageStats> latest = new HashMap<>();
+        Map<String, Long> totals = new HashMap<>();
         for (UsageStats u : stats) {
-            if (u.getTotalTimeInForeground() <= 0) continue;
-            UsageStats old = latest.get(u.getPackageName());
-            if (old == null || u.getLastTimeUsed() > old.getLastTimeUsed()) latest.put(u.getPackageName(), u);
+            if (u.getTotalTimeInForeground() > 0) {
+                String pkg = u.getPackageName();
+                Long previous = totals.get(pkg);
+                totals.put(pkg, (previous == null ? 0L : previous) + u.getTotalTimeInForeground());
+            }
         }
-        List<UsageStats> sorted = new ArrayList<>(latest.values());
-        Collections.sort(sorted, (a,b) -> Long.compare(b.getTotalTimeInForeground(), a.getTotalTimeInForeground()));
+        List<Map.Entry<String, Long>> sorted = new ArrayList<>(totals.entrySet());
+        Collections.sort(sorted, (a,b) -> Long.compare(b.getValue(), a.getValue()));
 
         int shown = 0;
-        for (UsageStats u : sorted) {
+        for (Map.Entry<String, Long> entry : sorted) {
             if (shown >= 8) break;
             try {
-                ApplicationInfo ai = pm.getApplicationInfo(u.getPackageName(), 0);
+                ApplicationInfo ai = pm.getApplicationInfo(entry.getKey(), 0);
                 String label = pm.getApplicationLabel(ai).toString();
-                long mins = u.getTotalTimeInForeground() / 60000L;
+                long mins = entry.getValue() / 60000L;
                 String duration = mins >= 60 ? (mins / 60) + " ч " + (mins % 60) + " мин" : mins + " мин";
                 addFindingTo(appUsage, label, "Активность на экране: " + duration + " за последние 24 часа.", accent);
                 shown++;
